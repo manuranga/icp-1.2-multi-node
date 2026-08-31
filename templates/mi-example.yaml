@@ -1,0 +1,96 @@
+{{- if .Values.mi.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "icp-multi-node.fullname" . }}-mi-dashboard-config
+  labels:
+    {{- include "icp-multi-node.labels" . | nindent 4 }}
+data:
+  dashboard.toml: |
+    [dashboard_config]
+    dashboard_url = "https://{{ include "icp-multi-node.broadcasterName" . }}:{{ .Values.broadcaster.service.port }}/dashboard/api"
+    group_id = {{ .Values.mi.groupId | quote }}
+    heartbeat_interval = {{ .Values.mi.heartbeatInterval }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "icp-multi-node.fullname" . }}-mi-headless
+  labels:
+    {{- include "icp-multi-node.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "icp-multi-node.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: mi
+  ports:
+    - name: management
+      port: 9154
+      targetPort: management
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "icp-multi-node.fullname" . }}-mi
+  labels:
+    {{- include "icp-multi-node.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mi
+spec:
+  serviceName: {{ include "icp-multi-node.fullname" . }}-mi-headless
+  replicas: {{ .Values.mi.replicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "icp-multi-node.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: mi
+  template:
+    metadata:
+      labels:
+        {{- include "icp-multi-node.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: mi
+    spec:
+      initContainers:
+        - name: configure-dashboard
+          image: "{{ .Values.mi.image.repository }}:{{ .Values.mi.image.tag }}"
+          imagePullPolicy: {{ .Values.mi.image.pullPolicy }}
+          command: ["sh", "-c", "cp /opt/mi/conf/deployment.toml /work/deployment.toml && cat /config/dashboard.toml >> /work/deployment.toml"]
+          volumeMounts:
+            - name: deployment-config
+              mountPath: /work
+            - name: dashboard-config
+              mountPath: /config
+      containers:
+        - name: mi
+          image: "{{ .Values.mi.image.repository }}:{{ .Values.mi.image.tag }}"
+          imagePullPolicy: {{ .Values.mi.image.pullPolicy }}
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: JAVA_OPTS
+              value: -Dnode.id=$(POD_NAME)
+          ports:
+            - name: http
+              containerPort: 8290
+            - name: management
+              containerPort: 9154
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 5
+            failureThreshold: 30
+          resources:
+            {{- toYaml .Values.mi.resources | nindent 12 }}
+          volumeMounts:
+            - name: deployment-config
+              mountPath: /opt/mi/conf/deployment.toml
+              subPath: deployment.toml
+      volumes:
+        - name: deployment-config
+          emptyDir: {}
+        - name: dashboard-config
+          configMap:
+            name: {{ include "icp-multi-node.fullname" . }}-mi-dashboard-config
+{{- end }}

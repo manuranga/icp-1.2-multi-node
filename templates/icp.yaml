@@ -1,0 +1,129 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "icp-multi-node.icpName" . }}-config
+  labels:
+    {{- include "icp-multi-node.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  deployment.toml: |
+    [server_config]
+    port = {{ .Values.icp.service.port }}
+
+    [heartbeat_config]
+    pool_size = {{ .Values.icp.heartbeatPoolSize }}
+
+    [keystore]
+    file_name = "conf/security/dashboard.jks"
+    password = "wso2carbon"
+    key_password = "wso2carbon"
+
+    [mi_super_admin]
+    username = {{ .Values.icp.credentials.username | quote }}
+    password = {{ .Values.icp.credentials.password | quote }}
+
+    [bal_service_account]
+    username = "bal_admin"
+    password = "bal_secret"
+
+    [si_service_account]
+    username = "admin"
+    password = "admin"
+
+    [truststore]
+    file_name = "conf/security/client-truststore.jks"
+    password = "wso2carbon"
+
+    [user_access]
+    make_non_admin_users_read_only = false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "icp-multi-node.icpName" . }}
+  labels:
+    {{- include "icp-multi-node.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.icp.service.type }}
+  sessionAffinity: {{ .Values.icp.service.sessionAffinity }}
+  selector:
+    {{- include "icp-multi-node.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: icp
+  ports:
+    - name: https
+      port: {{ .Values.icp.service.port }}
+      targetPort: https
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "icp-multi-node.icpName" . }}-headless
+  labels:
+    {{- include "icp-multi-node.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "icp-multi-node.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: icp
+  ports:
+    - name: https
+      port: {{ .Values.icp.service.port }}
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "icp-multi-node.icpName" . }}
+  labels:
+    {{- include "icp-multi-node.labels" . | nindent 4 }}
+    app.kubernetes.io/component: icp
+spec:
+  replicas: {{ .Values.icp.replicas }}
+  selector:
+    matchLabels:
+      {{- include "icp-multi-node.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: icp
+  template:
+    metadata:
+      labels:
+        {{- include "icp-multi-node.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: icp
+    spec:
+      containers:
+        - name: icp
+          image: "{{ .Values.icp.image.repository }}:{{ .Values.icp.image.tag }}"
+          imagePullPolicy: {{ .Values.icp.image.pullPolicy }}
+          ports:
+            - name: https
+              containerPort: {{ .Values.icp.service.port }}
+          readinessProbe:
+            httpGet:
+              path: /dashboard/api/healthz
+              port: https
+              scheme: HTTPS
+            initialDelaySeconds: 20
+            periodSeconds: 5
+            failureThreshold: 30
+          resources:
+            {{- toYaml .Values.icp.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /opt/icp/conf/deployment.toml
+              subPath: deployment.toml
+      volumes:
+        - name: config
+          secret:
+            secretName: {{ include "icp-multi-node.icpName" . }}-config
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "icp-multi-node.icpName" . }}
+  labels:
+    {{- include "icp-multi-node.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "icp-multi-node.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: icp
